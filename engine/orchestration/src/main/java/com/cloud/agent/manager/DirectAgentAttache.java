@@ -102,8 +102,7 @@ public class DirectAgentAttache extends AgentAttache {
         } else {
             Command[] cmds = req.getCommands();
             if (cmds.length > 0 && !(cmds[0] instanceof CronCommand)) {
-                queueTask(new Task(req));
-                scheduleFromQueue();
+                enqueueAndScheduleTask(new Task(req));
             } else {
                 CronCommand cmd = (CronCommand)cmds[0];
                 _futures.add(_agentMgr.getCronJobPool().scheduleAtFixedRate(new CronTask(req), cmd.getInterval(), cmd.getInterval(), TimeUnit.SECONDS));
@@ -136,20 +135,25 @@ public class DirectAgentAttache extends AgentAttache {
         }
     }
 
-    private void queueTask(Task task) {
+    private void enqueueAndScheduleTask(Task task) {
         synchronized (_tasksLock) {
             tasks.add(task);
+            scheduleTasksLocked();
         }
     }
 
     private void scheduleFromQueue() {
         synchronized (_tasksLock) {
-            logger.trace("Agent attache [id: {}, uuid: {}, name: {}], task queue size={}, outstanding tasks={}",
-                    _id, _uuid, _name, tasks.size(), _outstandingTaskCount.get());
-            while (!tasks.isEmpty() && _outstandingTaskCount.get() < _agentMgr.getDirectAgentThreadCap()) {
-                _outstandingTaskCount.incrementAndGet();
-                _agentMgr.getDirectAgentPool().execute(tasks.remove());
-            }
+            scheduleTasksLocked();
+        }
+    }
+
+    private void scheduleTasksLocked() {
+        logger.trace("Agent attache [id: {}, uuid: {}, name: {}], task queue size={}, outstanding tasks={}",
+                _id, _uuid, _name, tasks.size(), _outstandingTaskCount.get());
+        while (!tasks.isEmpty() && _outstandingTaskCount.get() < _agentMgr.getDirectAgentThreadCap()) {
+            _outstandingTaskCount.incrementAndGet();
+            _agentMgr.getDirectAgentPool().execute(tasks.remove());
         }
     }
 
