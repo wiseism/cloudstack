@@ -35,6 +35,10 @@ public class LazyCache<K, V> {
     }
 
     public V get(K key) {
+        V value = cache.getIfPresent(key);
+        if (value != null) {
+            return value;
+        }
         return cache.get(key);
     }
 
