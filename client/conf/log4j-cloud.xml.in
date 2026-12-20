@@ -46,6 +46,15 @@ under the License.
          <PatternLayout pattern="%d{DEFAULT} %-5p [%c{1.}] (%t:%x) (logid:%X{logcontextid}) %m%ex{filters(${filters})}%n"/>
       </RollingFile>
 
+      <!-- Offload blocking file appenders from API worker threads -->
+      <Async name="ASYNC-FILE" bufferSize="8192">
+         <AppenderRef ref="FILE"/>
+      </Async>
+
+      <Async name="ASYNC-APISERVER" bufferSize="8192">
+         <AppenderRef ref="APISERVER"/>
+      </Async>
+
       <!-- ============================== -->
       <!-- Append warnings+ to the syslog if it is listening on UDP port -->
       <!-- ============================== -->
@@ -105,7 +114,7 @@ under the License.
       <Logger name="apiserver.com.cloud"  level="DEBUG"/>
 
       <Logger name="apiserver.com.cloud" level="DEBUG" additivity="false">
-         <AppenderRef ref="APISERVER"/>
+         <AppenderRef ref="ASYNC-APISERVER"/>
       </Logger>
 
       <Logger name="com.amazonaws" level="INFO"/>
@@ -115,7 +124,7 @@ under the License.
       <Logger name="org.apache.cloudstack.alert" additivity="false" level="WARN">
          <AppenderRef ref="SYSLOG"/>
          <AppenderRef ref="CONSOLE"/>
-         <AppenderRef ref="FILE"/>
+         <AppenderRef ref="ASYNC-FILE"/>
          <AppenderRef ref="SNMP"/>
          <AppenderRef ref="ALERTSYSLOG"/>
       </Logger>
@@ -127,7 +136,7 @@ under the License.
       <Root level="INFO">
          <AppenderRef ref="SYSLOG"/>
          <AppenderRef ref="CONSOLE"/>
-         <AppenderRef ref="FILE"/>
+         <AppenderRef ref="ASYNC-FILE"/>
       </Root>
 
    </Loggers>
