@@ -31,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.cloud.agent.api.CleanupPersistentNetworkResourceCommand;
 import org.apache.cloudstack.agent.lb.SetupMSListCommand;
@@ -120,7 +121,7 @@ public abstract class AgentAttache {
     protected Long _currentSequence;
     protected Status _status = Status.Connecting;
     protected boolean _maintenance;
-    protected long _nextSequence;
+    protected AtomicLong _nextSequence;
 
     protected AgentManagerImpl _agentMgr;
 
@@ -145,7 +146,7 @@ public abstract class AgentAttache {
         _maintenance = maintenance;
         _requests = new LinkedList<Request>();
         _agentMgr = agentMgr;
-        _nextSequence = new Long(s_rand.nextInt(Short.MAX_VALUE)).longValue() << 48;
+        _nextSequence = new AtomicLong(new Long(s_rand.nextInt(Short.MAX_VALUE)).longValue() << 48);
         LOG_SEQ_FORMATTED_STRING = String.format("Seq %d-{}: {}", _id);
     }
 
@@ -156,8 +157,8 @@ public abstract class AgentAttache {
                         this, "_id", "_uuid", "_name"));
     }
 
-    public synchronized long getNextSequence() {
-        return ++_nextSequence;
+    public long getNextSequence() {
+        return _nextSequence.incrementAndGet();
     }
 
     public synchronized void setMaintenanceMode(final boolean value) {
