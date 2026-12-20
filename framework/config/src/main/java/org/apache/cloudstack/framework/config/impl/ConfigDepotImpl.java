@@ -22,6 +22,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import javax.annotation.PostConstruct;
@@ -87,7 +88,7 @@ public class ConfigDepotImpl implements ConfigDepot, ConfigDepotAdmin {
     List<ScopedConfigStorage> _scopedStorages;
     Set<Configurable> _configured = Collections.synchronizedSet(new HashSet<Configurable>());
     Set<String> newConfigs = Collections.synchronizedSet(new HashSet<>());
-    LazyCache<Ternary<String, ConfigKey.Scope, Long>, String> configCache;
+    LazyCache<Ternary<String, ConfigKey.Scope, Long>, Optional<String>> configCache;
 
     private HashMap<String, Pair<String, ConfigKey<?>>> _allKeys = new HashMap<String, Pair<String, ConfigKey<?>>>(1007);
 
@@ -95,7 +96,7 @@ public class ConfigDepotImpl implements ConfigDepot, ConfigDepotAdmin {
 
     public ConfigDepotImpl() {
         configCache = new LazyCache<>(512,
-                CONFIG_CACHE_EXPIRE_SECONDS, this::getConfigStringValueInternal);
+                CONFIG_CACHE_EXPIRE_SECONDS, cacheKey -> Optional.ofNullable(getConfigStringValueInternal(cacheKey)));
         ConfigKey.init(this);
         createEmptyScopeLevelMappings();
     }
@@ -306,7 +307,7 @@ public class ConfigDepotImpl implements ConfigDepot, ConfigDepotAdmin {
 
     @Override
     public String getConfigStringValue(String key, ConfigKey.Scope scope, Long scopeId) {
-        return configCache.get(getConfigCacheKey(key, scope, scopeId));
+        return configCache.get(getConfigCacheKey(key, scope, scopeId)).orElse(null);
     }
 
     @Override

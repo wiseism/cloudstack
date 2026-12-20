@@ -143,4 +143,29 @@ public class ConfigDepotImplTest {
         runTestGetConfigStringValueExpiry(((ConfigDepotImpl.CONFIG_CACHE_EXPIRE_SECONDS) + 5) * 1000,
                 2);
     }
+
+    @Test
+    public void testGetConfigStringValueNullCachedWithinExpiry() {
+        String key = "test.missing";
+        Mockito.when(_configDao.findById(key)).thenReturn(null);
+
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Global, null));
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Global, null));
+        Mockito.verify(_configDao, Mockito.times(1)).findById(key);
+    }
+
+    @Test
+    public void testGetConfigStringValueNullCacheInvalidated() {
+        String key = "test.missing.invalidate";
+        Mockito.when(_configDao.findById(key)).thenReturn(null);
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Global, null));
+
+        ConfigurationVO configurationVO = Mockito.mock(ConfigurationVO.class);
+        Mockito.when(configurationVO.getValue()).thenReturn("updated");
+        Mockito.when(_configDao.findById(key)).thenReturn(configurationVO);
+        configDepotImpl.invalidateConfigCache(key, ConfigKey.Scope.Global, null);
+
+        Assert.assertEquals("updated", configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Global, null));
+        Mockito.verify(_configDao, Mockito.times(2)).findById(key);
+    }
 }
