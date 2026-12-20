@@ -44,10 +44,11 @@ public class DirectAgentAttache extends AgentAttache {
             "Number of times retrying a host ping while waiting for check results", true);
     protected final ConfigKey<Integer> _HostPingRetryTimer = new ConfigKey<Integer>("Advanced", Integer.class, "host.ping.retry.timer", "5",
             "Interval to wait before retrying a host ping while waiting for check results", true);
-    ServerResource _resource;
+    volatile ServerResource _resource;
     List<ScheduledFuture<?>> _futures = new ArrayList<ScheduledFuture<?>>();
     long _seq = 0;
     LinkedList<Task> tasks = new LinkedList<Task>();
+    private final Object _tasksLock = new Object();
     AtomicInteger _outstandingTaskCount;
     AtomicInteger _outstandingCronTaskCount;
 
@@ -83,7 +84,7 @@ public class DirectAgentAttache extends AgentAttache {
     }
 
     @Override
-    public synchronized boolean isClosed() {
+    public boolean isClosed() {
         return _resource == null;
     }
 
@@ -135,16 +136,20 @@ public class DirectAgentAttache extends AgentAttache {
         }
     }
 
-    private synchronized void queueTask(Task task) {
-        tasks.add(task);
+    private void queueTask(Task task) {
+        synchronized (_tasksLock) {
+            tasks.add(task);
+        }
     }
 
-    private synchronized void scheduleFromQueue() {
-        logger.trace("Agent attache [id: {}, uuid: {}, name: {}], task queue size={}, outstanding tasks={}",
-                _id, _uuid, _name, tasks.size(), _outstandingTaskCount.get());
-        while (!tasks.isEmpty() && _outstandingTaskCount.get() < _agentMgr.getDirectAgentThreadCap()) {
-            _outstandingTaskCount.incrementAndGet();
-            _agentMgr.getDirectAgentPool().execute(tasks.remove());
+    private void scheduleFromQueue() {
+        synchronized (_tasksLock) {
+            logger.trace("Agent attache [id: {}, uuid: {}, name: {}], task queue size={}, outstanding tasks={}",
+                    _id, _uuid, _name, tasks.size(), _outstandingTaskCount.get());
+            while (!tasks.isEmpty() && _outstandingTaskCount.get() < _agentMgr.getDirectAgentThreadCap()) {
+                _outstandingTaskCount.incrementAndGet();
+                _agentMgr.getDirectAgentPool().execute(tasks.remove());
+            }
         }
     }
 
