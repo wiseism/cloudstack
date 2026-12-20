@@ -196,9 +196,9 @@ public class ApiServlet extends HttpServlet {
         // logging the request start and end in management log for easy debugging
         String reqStr = "";
         String cleanQueryString = StringUtils.cleanString(req.getQueryString());
-        if (LOGGER.isDebugEnabled()) {
+        if (LOGGER.isTraceEnabled()) {
             reqStr = auditTrailSb.toString() + " " + cleanQueryString;
-            LOGGER.debug("===START=== " + reqStr);
+            LOGGER.trace("===START=== " + reqStr);
         }
 
         try {
@@ -372,8 +372,8 @@ public class ApiServlet extends HttpServlet {
             auditTrailSb.append(" unknown exception writing api response");
         } finally {
             ACCESSLOGGER.info(auditTrailSb.toString());
-            if (LOGGER.isDebugEnabled()) {
-                LOGGER.debug("===END=== " + reqStr);
+            if (LOGGER.isTraceEnabled()) {
+                LOGGER.trace("===END=== " + reqStr);
             }
             // cleanup user context to prevent from being peeked in other request context
             CallContext.unregister();
