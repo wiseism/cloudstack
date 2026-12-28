@@ -110,7 +110,7 @@ public class ParamGenericValidationWorker implements DispatchWorker {
         final List<String> paramNames = new ArrayList<String>();
         // The expected param names are all the specific for the current command class ...
         for (final Field field : cmd.getParamFields()) {
-            final Parameter parameterAnnotation = field.getAnnotation(Parameter.class);
+            final Parameter parameterAnnotation = BaseCmd.getParameterAnnotation(field);
             paramNames.add(parameterAnnotation.name());
         }
         // ... plus the default ones

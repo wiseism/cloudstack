@@ -195,7 +195,7 @@ public class ParamProcessWorker implements DispatchWorker {
         }
 
         for (final Field field : cmdFields) {
-            final Parameter parameterAnnotation = field.getAnnotation(Parameter.class);
+            final Parameter parameterAnnotation = BaseCmd.getParameterAnnotation(field);
             final Object paramObj = params.get(parameterAnnotation.name());
             if (paramObj == null) {
                 if (parameterAnnotation.required()) {

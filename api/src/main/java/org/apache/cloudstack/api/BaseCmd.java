@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import javax.inject.Inject;
@@ -104,7 +105,23 @@ public abstract class BaseCmd {
     public static final String USER_ERROR_MESSAGE = "Internal error executing command, please contact your system administrator";
     public static Pattern newInputDateFormat = Pattern.compile("[\\d]+-[\\d]+-[\\d]+ [\\d]+:[\\d]+:[\\d]+");
     private static final DateFormat s_outputFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ");
-    protected static final Map<Class<?>, List<Field>> fieldsForCmdClass = new HashMap<Class<?>, List<Field>>();
+    protected static final Map<Class<?>, List<Field>> fieldsForCmdClass = new ConcurrentHashMap<Class<?>, List<Field>>();
+    private static final Map<Field, Parameter> parameterAnnotations = new ConcurrentHashMap<Field, Parameter>();
+
+    /**
+     * Returns the cached {@link Parameter} annotation of the given field. Reflection annotation
+     * lookups are repeated for every API request on hot paths, so cache them per field.
+     */
+    public static Parameter getParameterAnnotation(final Field field) {
+        Parameter parameterAnnotation = parameterAnnotations.get(field);
+        if (parameterAnnotation == null) {
+            parameterAnnotation = field.getAnnotation(Parameter.class);
+            if (parameterAnnotation != null) {
+                parameterAnnotations.put(field, parameterAnnotation);
+            }
+        }
+        return parameterAnnotation;
+    }
 
     public static enum HTTPMethod {
         GET, POST, PUT, DELETE
@@ -333,7 +350,7 @@ public abstract class BaseCmd {
             filteredFields = new ArrayList<Field>();
 
             for (final Field field : allFields) {
-                final Parameter parameterAnnotation = field.getAnnotation(Parameter.class);
+                final Parameter parameterAnnotation = getParameterAnnotation(field);
                 if ((parameterAnnotation != null) && parameterAnnotation.expose()) {
                     filteredFields.add(field);
                     }
@@ -360,7 +377,7 @@ public abstract class BaseCmd {
         final Account caller = CallContext.current().getCallingAccount();
 
         for (final Field field : allFields) {
-            final Parameter parameterAnnotation = field.getAnnotation(Parameter.class);
+            final Parameter parameterAnnotation = getParameterAnnotation(field);
 
             //TODO: Annotate @Validate on API Cmd classes, FIXME how to process Validate
             final RoleType[] allowedRoles = parameterAnnotation.authorized();
