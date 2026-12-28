@@ -49,6 +49,7 @@ public class DirectAgentAttache extends AgentAttache {
     long _seq = 0;
     LinkedList<Task> tasks = new LinkedList<Task>();
     private final Object _tasksLock = new Object();
+    private final Object _resourceLock = new Object();
     AtomicInteger _outstandingTaskCount;
     AtomicInteger _outstandingCronTaskCount;
 
@@ -67,7 +68,7 @@ public class DirectAgentAttache extends AgentAttache {
             future.cancel(false);
         }
 
-        synchronized (this) {
+        synchronized (_resourceLock) {
             if (_resource != null) {
                 _resource.disconnected();
                 _resource = null;
@@ -124,11 +125,9 @@ public class DirectAgentAttache extends AgentAttache {
     protected void finalize() throws Throwable {
         try {
             assert _resource == null : "Come on now....If you're going to dabble in agent code, you better know how to close out our resources. Ever considered why there's a method called disconnect()?";
-            synchronized (this) {
-                if (_resource != null) {
-                    logger.warn("Lost attache for [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
-                    disconnect(Status.Alert);
-                }
+            if (_resource != null) {
+                logger.warn("Lost attache for [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
+                disconnect(Status.Alert);
             }
         } finally {
             super.finalize();
@@ -164,7 +163,7 @@ public class DirectAgentAttache extends AgentAttache {
 
     protected class PingTask extends ManagedContextRunnable {
         @Override
-        protected synchronized void runInContext() {
+        protected void runInContext() {
             try {
                 if (_outstandingCronTaskCount.incrementAndGet() >= _agentMgr.getDirectAgentThreadCap()) {
                     logger.warn(
@@ -173,33 +172,35 @@ public class DirectAgentAttache extends AgentAttache {
                     return;
                 }
 
-                ServerResource resource = _resource;
-
-                if (resource != null) {
-                    PingCommand cmd = resource.getCurrentStatus(_id);
+                PingCommand cmd;
+                synchronized (_resourceLock) {
+                    ServerResource resource = _resource;
+                    if (resource == null) {
+                        logger.debug("Unable to send ping because agent is disconnected [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
+                        return;
+                    }
+                    cmd = resource.getCurrentStatus(_id);
                     int retried = 0;
                     while (cmd == null && ++retried <= _HostPingRetryCount.value()) {
                         Thread.sleep(1000*_HostPingRetryTimer.value());
                         cmd = resource.getCurrentStatus(_id);
                     }
-
-                    if (cmd == null) {
-                        logger.warn("Unable to get current status on [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
-                        return;
-                    }
-
-                    if (cmd.getContextParam("logid") != null) {
-                        ThreadContext.put("logcontextid", cmd.getContextParam("logid"));
-                    }
-                    logger.debug("Ping from [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
-                    long seq = _seq++;
-
-                    logger.trace("SeqA {}-{}: {}", _id, seq, new Request(_id, -1, cmd, false).toString());
-
-                    _agentMgr.handleCommands(DirectAgentAttache.this, seq, new Command[] {cmd});
-                } else {
-                    logger.debug("Unable to send ping because agent is disconnected [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
                 }
+
+                if (cmd == null) {
+                    logger.warn("Unable to get current status on [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
+                    return;
+                }
+
+                if (cmd.getContextParam("logid") != null) {
+                    ThreadContext.put("logcontextid", cmd.getContextParam("logid"));
+                }
+                logger.debug("Ping from [id: {}, uuid: {}, name: {}]", _id, _uuid, _name);
+                long seq = _seq++;
+
+                logger.trace("SeqA {}-{}: {}", _id, seq, new Request(_id, -1, cmd, false).toString());
+
+                _agentMgr.handleCommands(DirectAgentAttache.this, seq, new Command[] {cmd});
             } catch (Exception e) {
                 logger.warn("Unable to complete the ping task", e);
             } finally {
