@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.Collections;
 import java.util.stream.Collectors;
 
@@ -2068,6 +2069,44 @@ public class IpAddressManagerImpl extends ManagerBase implements IpAddressManage
 
         if (_networkModel.listNetworkOfferingServices(network.getNetworkOfferingId()).isEmpty() && network.getCidr() == null) {
             return null;
+        }
+
+        // Fast path: randomly probe free IPs instead of materializing every IP of the CIDR.
+        // For a large network CIDR (e.g. /16) the legacy getAvailableIps() path builds a
+        // 65k-entry TreeSet and boxed array per NIC allocation, which dominates batch VM creation.
+        if (requestedIp == null && network.getCidr() != null) {
+            String[] cidrParts = network.getCidr().split("/");
+            if (cidrParts.length == 2) {
+                try {
+                    int cidrSize = Integer.parseInt(cidrParts[1]);
+                    if (cidrSize > 0 && cidrSize < 32) {
+                        Set<Long> usedIps = new HashSet<Long>();
+                        for (String usedIp : _networkModel.getUsedIpsInNetwork(network)) {
+                            usedIps.add(NetUtils.ip2Long(usedIp));
+                        }
+                        String gateway = network.getGateway();
+                        long gatewayLong = gateway != null ? NetUtils.ip2Long(gateway) : -1L;
+                        long mask = NetUtils.ip2Long(NetUtils.getCidrNetmask(cidrSize));
+                        long start = (NetUtils.ip2Long(cidrParts[0]) & mask) + 1;
+                        long end = start;
+                        end = end >> (32 - cidrSize);
+                        end++;
+                        end = (end << (32 - cidrSize)) - 2;
+                        long range = end - start + 1;
+                        if (range > 0) {
+                            for (int attempt = 0; attempt < 64; attempt++) {
+                                long candidate = start + ThreadLocalRandom.current().nextLong(range);
+                                if (candidate == gatewayLong || usedIps.contains(candidate)) {
+                                    continue;
+                                }
+                                return NetUtils.long2Ip(candidate);
+                            }
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    logger.debug("Falling back to full CIDR scan for network " + network + " due to " + e.getMessage());
+                }
+            }
         }
 
         Set<Long> availableIps = _networkModel.getAvailableIps(network, requestedIp);

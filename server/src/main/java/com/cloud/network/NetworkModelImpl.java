@@ -650,10 +650,58 @@ public class NetworkModelImpl extends ManagerBase implements NetworkModel, Confi
                 logger.debug("Network - {} has NULL CIDR.", network);
                 return false;
             }
-            hasFreeIps = (getAvailableIps(network, null)).size() > 0;
+            hasFreeIps = hasFreeIpInNetworkCidr(network);
         }
 
         return hasFreeIps;
+    }
+
+    /**
+     * Check whether the network CIDR still has a free guest IP without enumerating every IP of the CIDR.
+     * Falls back to {@link #getAvailableIps(Network, String)} when the CIDR cannot be parsed.
+     */
+    private boolean hasFreeIpInNetworkCidr(Network network) {
+        String cidr = network.getCidr();
+        if (cidr == null) {
+            return false;
+        }
+        String[] parts = cidr.split("/");
+        if (parts.length != 2) {
+            return !getAvailableIps(network, null).isEmpty();
+        }
+        try {
+            int cidrSize = Integer.parseInt(parts[1]);
+            if (cidrSize <= 0 || cidrSize >= 32) {
+                return !getAvailableIps(network, null).isEmpty();
+            }
+            long mask = NetUtils.ip2Long(NetUtils.getCidrNetmask(cidrSize));
+            long start = (NetUtils.ip2Long(parts[0]) & mask) + 1;
+            long end = start;
+            end = end >> (32 - cidrSize);
+            end++;
+            end = (end << (32 - cidrSize)) - 2;
+            long total = end - start + 1;
+            if (total <= 0) {
+                return false;
+            }
+            Set<Long> usedIps = new HashSet<Long>();
+            for (String usedIp : getUsedIpsInNetwork(network)) {
+                long used = NetUtils.ip2Long(usedIp);
+                if (used >= start && used <= end) {
+                    usedIps.add(used);
+                }
+            }
+            String gateway = network.getGateway();
+            if (gateway != null) {
+                long gatewayLong = NetUtils.ip2Long(gateway);
+                if (gatewayLong >= start && gatewayLong <= end) {
+                    usedIps.add(gatewayLong);
+                }
+            }
+            return usedIps.size() < total;
+        } catch (RuntimeException e) {
+            return !getAvailableIps(network, null).isEmpty();
+        }
     }
 
     @Override
