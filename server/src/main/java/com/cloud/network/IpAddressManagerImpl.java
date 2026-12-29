@@ -2087,11 +2087,9 @@ public class IpAddressManagerImpl extends ManagerBase implements IpAddressManage
                         String gateway = network.getGateway();
                         long gatewayLong = gateway != null ? NetUtils.ip2Long(gateway) : -1L;
                         long mask = NetUtils.ip2Long(NetUtils.getCidrNetmask(cidrSize));
-                        long start = (NetUtils.ip2Long(cidrParts[0]) & mask) + 1;
-                        long end = start;
-                        end = end >> (32 - cidrSize);
-                        end++;
-                        end = (end << (32 - cidrSize)) - 2;
+                        long networkAddress = NetUtils.ip2Long(cidrParts[0]) & mask;
+                        long start = networkAddress + 1;
+                        long end = networkAddress + (1L << (32 - cidrSize)) - 2;
                         long range = end - start + 1;
                         if (range > 0) {
                             for (int attempt = 0; attempt < 64; attempt++) {

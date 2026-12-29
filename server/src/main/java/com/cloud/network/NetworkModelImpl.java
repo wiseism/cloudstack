@@ -675,11 +675,9 @@ public class NetworkModelImpl extends ManagerBase implements NetworkModel, Confi
                 return !getAvailableIps(network, null).isEmpty();
             }
             long mask = NetUtils.ip2Long(NetUtils.getCidrNetmask(cidrSize));
-            long start = (NetUtils.ip2Long(parts[0]) & mask) + 1;
-            long end = start;
-            end = end >> (32 - cidrSize);
-            end++;
-            end = (end << (32 - cidrSize)) - 2;
+            long networkAddress = NetUtils.ip2Long(parts[0]) & mask;
+            long start = networkAddress + 1;
+            long end = networkAddress + (1L << (32 - cidrSize)) - 2;
             long total = end - start + 1;
             if (total <= 0) {
                 return false;
