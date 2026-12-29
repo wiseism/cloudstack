@@ -343,6 +343,21 @@ public class CapacityManagerImpl extends ManagerBase implements CapacityManager,
                         logger.debug("Current Used CPU: {} , Free CPU:{} ,Requested CPU: {}", usedCpu, freeCpu, cpu);
                         logger.debug("Current Used RAM: {} , Free RAM:{} ,Requested RAM: {}", toHumanReadableSize(usedMem), toHumanReadableSize(freeMem), toHumanReadableSize(ram));
                     }
+
+                    boolean hostHasCpuCapability = checkIfHostHasCpuCapability(host, cpucore, cpuspeed);
+                    boolean hostHasCapacity = false;
+                    if (hostHasCpuCapability) {
+                        // Reuse the already locked capacity rows instead of re-reading them from DB twice inside the
+                        // row-lock critical section; this reduces lock hold time under concurrent deployments.
+                        hostHasCapacity = checkIfHostHasCapacity(host, capacityCpu, capacityMem, cpu, ram, true, cpuOvercommitRatio, memoryOvercommitRatio, true);
+                        if (!hostHasCapacity) {
+                            hostHasCapacity = checkIfHostHasCapacity(host, capacityCpu, capacityMem, cpu, ram, false, cpuOvercommitRatio, memoryOvercommitRatio, true);
+                        }
+                    }
+                    if (!hostHasCapacity || !hostHasCpuCapability) {
+                        throw new CloudRuntimeException("Host does not have enough capacity for vm " + vm);
+                    }
+
                     capacityCpu.setUsedCapacity(usedCpu + cpu);
                     capacityMem.setUsedCapacity(usedMem + ram);
                     capacityCpuCore.setUsedCapacity(usedCpuCore + cpucore);
@@ -383,28 +398,6 @@ public class CapacityManagerImpl extends ManagerBase implements CapacityManager,
                             toHumanReadableSize(totalMem), toHumanReadableSize(capacityMem.getUsedCapacity()),
                             toHumanReadableSize(capacityMem.getReservedCapacity()), toHumanReadableSize(ram), fromLastHost);
 
-                    long cluster_id = host.getClusterId();
-                    ClusterDetailsVO cluster_detail_cpu = _clusterDetailsDao.findDetail(cluster_id, VmDetailConstants.CPU_OVER_COMMIT_RATIO);
-                    ClusterDetailsVO cluster_detail_ram = _clusterDetailsDao.findDetail(cluster_id, VmDetailConstants.MEMORY_OVER_COMMIT_RATIO);
-                    Float cpuOvercommitRatio = Float.parseFloat(cluster_detail_cpu.getValue());
-                    Float memoryOvercommitRatio = Float.parseFloat(cluster_detail_ram.getValue());
-
-                    boolean hostHasCpuCapability, hostHasCapacity = false;
-                    hostHasCpuCapability = checkIfHostHasCpuCapability(host, cpucore, cpuspeed);
-
-                    if (hostHasCpuCapability) {
-                        // first check from reserved capacity
-                        hostHasCapacity = checkIfHostHasCapacity(host, cpu, ram, true, cpuOvercommitRatio, memoryOvercommitRatio, true);
-
-                        // if not reserved, check the free capacity
-                        if (!hostHasCapacity)
-                            hostHasCapacity = checkIfHostHasCapacity(host, cpu, ram, false, cpuOvercommitRatio, memoryOvercommitRatio, true);
-                    }
-
-                    if (!hostHasCapacity || !hostHasCpuCapability) {
-                        throw new CloudRuntimeException("Host does not have enough capacity for vm " + vm);
-                    }
-
                     _capacityDao.update(capacityCpu.getId(), capacityCpu);
                     _capacityDao.update(capacityMem.getId(), capacityMem);
                     _capacityDao.update(capacityCpuCore.getId(), capacityCpuCore);
@@ -435,8 +428,6 @@ public class CapacityManagerImpl extends ManagerBase implements CapacityManager,
     @Override
     public boolean checkIfHostHasCapacity(Host host, Integer cpu, long ram, boolean checkFromReservedCapacity, float cpuOvercommitRatio, float memoryOvercommitRatio,
         boolean considerReservedCapacity) {
-        boolean hasCapacity = false;
-
         if (logger.isDebugEnabled()) {
             logger.debug(String.format("Checking if host: %s has enough capacity for requested CPU: %d and requested RAM: %s , cpuOverprovisioningFactor: %s", host, cpu, toHumanReadableSize(ram), cpuOvercommitRatio));
         }
@@ -458,6 +449,15 @@ public class CapacityManagerImpl extends ManagerBase implements CapacityManager,
 
             return false;
         }
+
+        return checkIfHostHasCapacity(host, capacityCpu, capacityMem, cpu, ram, checkFromReservedCapacity,
+                cpuOvercommitRatio, memoryOvercommitRatio, considerReservedCapacity);
+    }
+
+    private boolean checkIfHostHasCapacity(Host host, CapacityVO capacityCpu, CapacityVO capacityMem, Integer cpu, long ram,
+            boolean checkFromReservedCapacity, float cpuOvercommitRatio, float memoryOvercommitRatio,
+            boolean considerReservedCapacity) {
+        boolean hasCapacity = false;
 
         long usedCpu = capacityCpu.getUsedCapacity();
         long usedMem = capacityMem.getUsedCapacity();
