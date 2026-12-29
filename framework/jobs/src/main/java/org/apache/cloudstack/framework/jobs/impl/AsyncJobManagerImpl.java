@@ -32,6 +32,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.inject.Inject;
 import javax.naming.ConfigurationException;
@@ -134,6 +135,7 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
 
     private static final int MAX_ONETIME_SCHEDULE_SIZE = 50;
     private static final int HEARTBEAT_INTERVAL = 2000;
+    private static final long MIN_HEARTBEAT_KICK_INTERVAL_MS = 200;
     private static final int GC_INTERVAL = 10000;                // 10 seconds
 
     @Inject
@@ -186,6 +188,7 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
 
     private final ScheduledExecutorService _heartbeatScheduler = Executors.newScheduledThreadPool(1, new NamedThreadFactory("AsyncJobMgr-Heartbeat"));
     private final AtomicBoolean _heartbeatKickPending = new AtomicBoolean(false);
+    private final AtomicLong _lastHeartbeatKickMs = new AtomicLong(0);
     private final ExecutorService _eventBusPublisher = Executors.newSingleThreadExecutor(new NamedThreadFactory("AsyncJobMgr-EventBus"));
     private ExecutorService _apiJobExecutor;
     private ExecutorService _workerJobExecutor;
@@ -875,11 +878,17 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
     }
 
     /**
-     * 当有新的同步队列项入队时唤醒心跳线程立即出队一次，避免新队列等待下一个 2 秒心跳周期。
-     * 通过 {@link #_heartbeatKickPending} 合并并发唤醒请求；任务执行前先复位标记，执行期间若有新的
-     * 入队请求会置位标记并触发下一轮循环，保证信号不会丢失。
+     * 当有新的同步队列项入队时唤醒心跳线程尽快出队一次，避免新队列等待下一个 2 秒心跳周期。
+     * 高并发批量创建时若无节流，持续入队会让心跳线程以背靠背循环持续执行 dequeueFromAny/wakeupScan，
+     * 与 API/job 事务争抢数据库并放大 commit/查询等待；这里限制最多每 200ms 唤醒一次（单轮最多 50 个队列，
+     * 仍可支撑 250 队列/秒），并通过 {@link #_heartbeatKickPending} 合并并发唤醒请求。
      */
     private void kickHeartbeat() {
+        long now = System.currentTimeMillis();
+        long last = _lastHeartbeatKickMs.get();
+        if (now - last < MIN_HEARTBEAT_KICK_INTERVAL_MS || !_lastHeartbeatKickMs.compareAndSet(last, now)) {
+            return;
+        }
         if (!_heartbeatKickPending.compareAndSet(false, true)) {
             return;
         }
@@ -888,10 +897,8 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
 
                 @Override
                 protected void runInContext() {
-                    do {
-                        _heartbeatKickPending.set(false);
-                        runHeartbeat();
-                    } while (_heartbeatKickPending.get());
+                    _heartbeatKickPending.set(false);
+                    runHeartbeat();
                 }
             });
         } catch (RejectedExecutionException e) {
