@@ -31,6 +31,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.inject.Inject;
 import javax.naming.ConfigurationException;
@@ -180,6 +181,7 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
     private volatile long _executionRunNumber = 1;
 
     private final ScheduledExecutorService _heartbeatScheduler = Executors.newScheduledThreadPool(1, new NamedThreadFactory("AsyncJobMgr-Heartbeat"));
+    private final AtomicBoolean _heartbeatKickPending = new AtomicBoolean(false);
     private final ExecutorService _eventBusPublisher = Executors.newSingleThreadExecutor(new NamedThreadFactory("AsyncJobMgr-EventBus"));
     private ExecutorService _apiJobExecutor;
     private ExecutorService _workerJobExecutor;
@@ -274,9 +276,10 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
                 throw new CloudRuntimeException("Failed to acquire lock in submitting async job: " + job.getCmd() + " with timeout value = " + VmJobLockTimeout.value());
             }
 
+            long jobId;
             try {
                 // lock is acquired
-                return Transaction.execute(new TransactionCallback<Long>() {
+                jobId = Transaction.execute(new TransactionCallback<Long>() {
                     @Override
                     public Long doInTransaction(TransactionStatus status) {
                         job.setInitMsid(getMsid());
@@ -289,6 +292,10 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
             } finally {
                 _vmInstanceDao.unlockFromLockTable(String.valueOf(syncObjId));
             }
+            // 新入队的同步队列项（例如批量创建 VM 时每个 VM 的首个工作 job）不必等待下一次周期心跳，
+            // 事务提交且对象锁释放后立即唤醒心跳线程出队，避免 2 秒心跳间隔与单轮出队上限拖慢批量调度。
+            kickHeartbeat();
+            return jobId;
         } catch (Exception e) {
             String errMsg = "Unable to schedule async job for command " + job.getCmd() + ", unexpected exception.";
             logger.warn(errMsg, e);
@@ -504,6 +511,8 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
         queue = _queueMgr.queue(syncObjType, syncObjId, SyncQueueItem.AsyncJobContentType, job.getId(), queueSizeLimit);
         if (queue == null)
             throw new CloudRuntimeException("Unable to insert queue item into database, DB is full?");
+        // 入队后立即唤醒心跳线程尝试出队（若当前线程事务尚未提交，踢醒的任务会因信号重试机制在后续再次执行）
+        kickHeartbeat();
     }
 
     @Override
@@ -836,54 +845,84 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
         }
     }
 
+    private void runHeartbeat() {
+        GlobalLock scanLock = GlobalLock.getInternLock("AsyncJobManagerHeartbeat");
+        try {
+            if (scanLock.lock(ACQUIRE_GLOBAL_LOCK_TIMEOUT_FOR_COOPERATION)) {
+                try {
+                    reallyRunHeartbeat();
+                } finally {
+                    scanLock.unlock();
+                }
+            }
+        } finally {
+            scanLock.releaseRef();
+        }
+    }
+
     private Runnable getHeartbeatTask() {
         return new ManagedContextRunnable() {
 
             @Override
             protected void runInContext() {
-                GlobalLock scanLock = GlobalLock.getInternLock("AsyncJobManagerHeartbeat");
-                try {
-                    if (scanLock.lock(ACQUIRE_GLOBAL_LOCK_TIMEOUT_FOR_COOPERATION)) {
-                        try {
-                            reallyRun();
-                        } finally {
-                            scanLock.unlock();
-                        }
-                    }
-                } finally {
-                    scanLock.releaseRef();
-                }
-            }
-
-            protected void reallyRun() {
-                try {
-                    if (!isAsyncJobsEnabled()) {
-                        logger.info("A shutdown has been triggered. Not executing any async job");
-                        return;
-                    }
-
-                    List<SyncQueueItemVO> l = _queueMgr.dequeueFromAny(getMsid(), MAX_ONETIME_SCHEDULE_SIZE);
-                    if (l != null && l.size() > 0) {
-                        for (SyncQueueItemVO item : l) {
-                            if (logger.isDebugEnabled()) {
-                                logger.debug("Execute sync-queue item: " + item.toString());
-                            }
-                            executeQueueItem(item, false);
-                        }
-                    }
-
-                    List<Long> standaloneWakeupJobs = wakeupScan();
-                    for (Long jobId : standaloneWakeupJobs) {
-                        // TODO, we assume that all jobs in this category is API job only
-                        AsyncJobVO job = _jobDao.findById(jobId);
-                        if (job != null && (job.getPendingSignals() & AsyncJob.Constants.SIGNAL_MASK_WAKEUP) != 0)
-                            scheduleExecution(job, false);
-                    }
-                } catch (Throwable e) {
-                    logger.error("Unexpected exception when trying to execute queue item, ", e);
-                }
+                runHeartbeat();
             }
         };
+    }
+
+    /**
+     * 当有新的同步队列项入队时唤醒心跳线程立即出队一次，避免新队列等待下一个 2 秒心跳周期。
+     * 通过 {@link #_heartbeatKickPending} 合并并发唤醒请求；任务执行前先复位标记，执行期间若有新的
+     * 入队请求会置位标记并触发下一轮循环，保证信号不会丢失。
+     */
+    private void kickHeartbeat() {
+        if (!_heartbeatKickPending.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            _heartbeatScheduler.execute(new ManagedContextRunnable() {
+
+                @Override
+                protected void runInContext() {
+                    do {
+                        _heartbeatKickPending.set(false);
+                        runHeartbeat();
+                    } while (_heartbeatKickPending.get());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            _heartbeatKickPending.set(false);
+            logger.debug("Heartbeat kick is rejected, a shutdown has been triggered");
+        }
+    }
+
+    private void reallyRunHeartbeat() {
+        try {
+            if (!isAsyncJobsEnabled()) {
+                logger.info("A shutdown has been triggered. Not executing any async job");
+                return;
+            }
+
+            List<SyncQueueItemVO> l = _queueMgr.dequeueFromAny(getMsid(), MAX_ONETIME_SCHEDULE_SIZE);
+            if (l != null && l.size() > 0) {
+                for (SyncQueueItemVO item : l) {
+                    if (logger.isDebugEnabled()) {
+                        logger.debug("Execute sync-queue item: " + item.toString());
+                    }
+                    executeQueueItem(item, false);
+                }
+            }
+
+            List<Long> standaloneWakeupJobs = wakeupScan();
+            for (Long jobId : standaloneWakeupJobs) {
+                // TODO, we assume that all jobs in this category is API job only
+                AsyncJobVO job = _jobDao.findById(jobId);
+                if (job != null && (job.getPendingSignals() & AsyncJob.Constants.SIGNAL_MASK_WAKEUP) != 0)
+                    scheduleExecution(job, false);
+            }
+        } catch (Throwable e) {
+            logger.error("Unexpected exception when trying to execute queue item, ", e);
+        }
     }
 
     @DB
