@@ -26,8 +26,10 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 public class LazyCache<K, V> {
 
     private final LoadingCache<K, V> cache;
+    private final Function<K, V> loader;
 
     public LazyCache(long maximumSize, long expireAfterWriteSeconds, Function<K, V> loader) {
+        this.loader = loader;
         this.cache = Caffeine.newBuilder()
                 .maximumSize(maximumSize)
                 .expireAfterWrite(expireAfterWriteSeconds, TimeUnit.SECONDS)
@@ -39,7 +41,14 @@ public class LazyCache<K, V> {
         if (value != null) {
             return value;
         }
-        return cache.get(key);
+        // Load outside Caffeine's per-key computeIfAbsent bin lock: loaders that
+        // return null (uncacheable values) are re-invoked on every call, so using
+        // cache.get(key) serialises all concurrent callers on the same hash bin.
+        V loaded = loader.apply(key);
+        if (loaded != null) {
+            cache.put(key, loaded);
+        }
+        return loaded;
     }
 
     public void invalidate(K key) {
