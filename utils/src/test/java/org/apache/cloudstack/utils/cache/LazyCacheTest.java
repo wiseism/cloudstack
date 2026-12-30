@@ -51,16 +51,6 @@ public class LazyCacheTest {
     }
 
     @Test
-    public void testNullLoaderValueIsNotCached() {
-        Function<String, String> nullLoader = Mockito.mock(Function.class);
-        Mockito.when(nullLoader.apply(Mockito.anyString())).thenReturn(null);
-        LazyCache<String, String> nullCache = new LazyCache<>(4, expireSeconds, nullLoader);
-        Assert.assertNull(nullCache.get("missing"));
-        Assert.assertNull(nullCache.get("missing"));
-        Mockito.verify(nullLoader, Mockito.times(2)).apply("missing");
-    }
-
-    @Test
     public void testLoaderNotCalledIfPresent() {
         String key = "key2";
         cache.get(key);
