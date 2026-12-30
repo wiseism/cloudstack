@@ -523,9 +523,15 @@ public class AsyncJobManagerImpl extends ManagerBase implements AsyncJobManager,
     public AsyncJob queryJob(final long jobId, final boolean updatePollTime) {
         final AsyncJobVO job = _jobDao.findByIdIncludingRemoved(jobId);
 
-        if (updatePollTime) {
-            job.setLastPolled(DateUtil.currentGMTTime());
-            _jobDao.update(jobId, job);
+        if (updatePollTime && job != null) {
+            final Date now = DateUtil.currentGMTTime();
+            final Date lastPolled = job.getLastPolled();
+            // last_polled is only used for JMX observability; throttle the DB write to once per second per job
+            // instead of issuing a full-row update on every queryAsyncJobResult call.
+            if (lastPolled == null || now.getTime() - lastPolled.getTime() >= 1000L) {
+                job.setLastPolled(now);
+                _jobDao.updateLastPolled(jobId, now);
+            }
         }
         return job;
     }

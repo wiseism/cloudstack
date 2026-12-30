@@ -18,6 +18,7 @@ package org.apache.cloudstack.framework.jobs.dao;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.util.Date;
 import java.util.List;
 
@@ -209,6 +210,27 @@ public class AsyncJobDaoImpl extends GenericDaoBase<AsyncJobVO, Long> implements
             logger.warn("Unable to reset job status for management server " + msid, e);
         } catch (Throwable e) {
             logger.warn("Unable to reset job status for management server " + msid, e);
+        }
+    }
+
+    @Override
+    @DB
+    public void updateLastPolled(long jobId, Date lastPolled) {
+        if (lastPolled == null) {
+            return;
+        }
+        String sql = "UPDATE async_job SET last_polled=? WHERE id=?";
+        TransactionLegacy txn = TransactionLegacy.currentTxn();
+        PreparedStatement pstmt = null;
+        try {
+            pstmt = txn.prepareAutoCloseStatement(sql);
+            pstmt.setTimestamp(1, new Timestamp(lastPolled.getTime()), gmtCalendar());
+            pstmt.setLong(2, jobId);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            logger.warn("Unable to update last_polled for job-" + jobId, e);
+        } catch (Throwable e) {
+            logger.warn("Unable to update last_polled for job-" + jobId, e);
         }
     }
 

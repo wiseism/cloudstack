@@ -39,6 +39,8 @@ public interface AsyncJobDao extends GenericDao<AsyncJobVO, Long> {
 
     void resetJobProcess(long msid, int jobResultCode, String jobResultMessage);
 
+    void updateLastPolled(long jobId, Date lastPolled);
+
     List<AsyncJobVO> getExpiredCompletedJobs(Date cutTime, int limit);
 
     List<AsyncJobVO> getResetJobs(long msid);
