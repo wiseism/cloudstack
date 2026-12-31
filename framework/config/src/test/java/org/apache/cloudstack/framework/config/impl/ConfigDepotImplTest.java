@@ -25,6 +25,7 @@ import java.util.Set;
 import org.apache.cloudstack.framework.config.ConfigKey;
 import org.apache.cloudstack.framework.config.dao.ConfigurationDao;
 import org.apache.cloudstack.framework.config.dao.ConfigurationSubGroupDao;
+import org.apache.cloudstack.utils.cache.LazyCache;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,6 +37,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.cloud.utils.Pair;
+import com.cloud.utils.Ternary;
 
 import java.util.Date;
 
@@ -142,5 +144,21 @@ public class ConfigDepotImplTest {
     public void testGetConfigStringValueAfterExpiry() {
         runTestGetConfigStringValueExpiry(((ConfigDepotImpl.CONFIG_CACHE_EXPIRE_SECONDS) + 5) * 1000,
                 2);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testScopedMissingConfigIsNegativelyCachedAndInvalidated() {
+        LazyCache<Ternary<String, ConfigKey.Scope, Long>, String> configCacheMock = Mockito.mock(LazyCache.class);
+        Mockito.when(configCacheMock.get(Mockito.any(Ternary.class))).thenReturn(null);
+        ReflectionTestUtils.setField(configDepotImpl, "configCache", configCacheMock);
+        String key = "account.missing.config";
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Account, 7L));
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Account, 7L));
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Account, 7L));
+        Mockito.verify(configCacheMock, Mockito.times(1)).get(Mockito.any(Ternary.class));
+        configDepotImpl.invalidateConfigCache(key, ConfigKey.Scope.Account, 7L);
+        Assert.assertNull(configDepotImpl.getConfigStringValue(key, ConfigKey.Scope.Account, 7L));
+        Mockito.verify(configCacheMock, Mockito.times(2)).get(Mockito.any(Ternary.class));
     }
 }

@@ -98,6 +98,17 @@ public class LazyCacheTest {
     }
 
     @Test
+    public void testPutAndGetIfPresent() {
+        String key = "key8";
+        Assert.assertNull(cache.getIfPresent(key));
+        cache.put(key, "manual");
+        assertEquals("manual", cache.getIfPresent(key));
+        Mockito.verify(mockLoader, Mockito.never()).apply(key);
+        cache.invalidate(key);
+        Assert.assertNull(cache.getIfPresent(key));
+    }
+
+    @Test
     public void testMaximumSize() {
         String key = "key7";
         cache.get(key);
