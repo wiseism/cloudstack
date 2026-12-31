@@ -34,20 +34,12 @@ public class LazyCache<K, V> {
                 .build(loader::apply);
     }
 
-    public V getIfPresent(K key) {
-        return cache.getIfPresent(key);
-    }
-
     public V get(K key) {
         V value = cache.getIfPresent(key);
         if (value != null) {
             return value;
         }
         return cache.get(key);
-    }
-
-    public void put(K key, V value) {
-        cache.put(key, value);
     }
 
     public void invalidate(K key) {

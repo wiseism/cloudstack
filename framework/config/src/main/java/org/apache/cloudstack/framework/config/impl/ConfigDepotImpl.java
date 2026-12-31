@@ -88,7 +88,6 @@ public class ConfigDepotImpl implements ConfigDepot, ConfigDepotAdmin {
     Set<Configurable> _configured = Collections.synchronizedSet(new HashSet<Configurable>());
     Set<String> newConfigs = Collections.synchronizedSet(new HashSet<>());
     LazyCache<Ternary<String, ConfigKey.Scope, Long>, String> configCache;
-    LazyCache<Ternary<String, ConfigKey.Scope, Long>, Boolean> missingConfigCache;
 
     private HashMap<String, Pair<String, ConfigKey<?>>> _allKeys = new HashMap<String, Pair<String, ConfigKey<?>>>(1007);
 
@@ -96,9 +95,7 @@ public class ConfigDepotImpl implements ConfigDepot, ConfigDepotAdmin {
 
     public ConfigDepotImpl() {
         configCache = new LazyCache<>(512,
-                CONFIG_CACHE_EXPIRE_SECONDS, this::loadConfigStringValue);
-        missingConfigCache = new LazyCache<>(512,
-                CONFIG_CACHE_EXPIRE_SECONDS, cacheKey -> Boolean.TRUE);
+                CONFIG_CACHE_EXPIRE_SECONDS, this::getConfigStringValueInternal);
         ConfigKey.init(this);
         createEmptyScopeLevelMappings();
     }
@@ -307,41 +304,14 @@ public class ConfigDepotImpl implements ConfigDepot, ConfigDepotAdmin {
         return new Ternary<>(key, scope, scopeId);
     }
 
-    protected boolean isScopedMissingConfigCacheable(ConfigKey.Scope scope, Long scopeId) {
-        return scope != null && scope != ConfigKey.Scope.Global && scopeId != null;
-    }
-
-    protected String loadConfigStringValue(Ternary<String, ConfigKey.Scope, Long> cacheKey) {
-        boolean cacheMissing = isScopedMissingConfigCacheable(cacheKey.second(), cacheKey.third());
-        if (cacheMissing && missingConfigCache.getIfPresent(cacheKey) != null) {
-            return null;
-        }
-        String value = getConfigStringValueInternal(cacheKey);
-        if (cacheMissing && value == null) {
-            missingConfigCache.put(cacheKey, Boolean.TRUE);
-        }
-        return value;
-    }
-
     @Override
     public String getConfigStringValue(String key, ConfigKey.Scope scope, Long scopeId) {
-        Ternary<String, ConfigKey.Scope, Long> cacheKey = getConfigCacheKey(key, scope, scopeId);
-        boolean cacheMissing = isScopedMissingConfigCacheable(scope, scopeId);
-        if (cacheMissing && missingConfigCache.getIfPresent(cacheKey) != null) {
-            return null;
-        }
-        String value = configCache.get(cacheKey);
-        if (cacheMissing && value == null) {
-            missingConfigCache.put(cacheKey, Boolean.TRUE);
-        }
-        return value;
+        return configCache.get(getConfigCacheKey(key, scope, scopeId));
     }
 
     @Override
     public void invalidateConfigCache(String key, ConfigKey.Scope scope, Long scopeId) {
-        Ternary<String, ConfigKey.Scope, Long> cacheKey = getConfigCacheKey(key, scope, scopeId);
-        configCache.invalidate(cacheKey);
-        missingConfigCache.invalidate(cacheKey);
+        configCache.invalidate(getConfigCacheKey(key, scope, scopeId));
     }
 
     public ScopedConfigStorage findScopedConfigStorage(ConfigKey<?> config) {
